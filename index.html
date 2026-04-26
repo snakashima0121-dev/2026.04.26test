@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Alarm</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #1a1a2e; color: #eee; display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 40px 20px; }
+    h1 { font-size: 1.2rem; font-weight: 400; letter-spacing: 0.2em; text-transform: uppercase; color: #888; margin-bottom: 40px; }
+    #clock { font-size: 5rem; font-weight: 200; letter-spacing: 0.05em; margin-bottom: 60px; }
+    .set-alarm { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+    input[type="time"] { background: #16213e; border: 1px solid #333; border-radius: 8px; color: #eee; font-size: 1.4rem; padding: 10px 16px; outline: none; cursor: pointer; }
+    input[type="time"]:focus { border-color: #e94560; }
+    button { background: #e94560; border: none; border-radius: 8px; color: #fff; font-size: 0.95rem; padding: 12px 24px; cursor: pointer; transition: opacity 0.2s; }
+    button:hover { opacity: 0.85; }
+    #alarm-list { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 10px; }
+    .alarm-item { background: #16213e; border-radius: 10px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; }
+    .alarm-item .time { font-size: 1.6rem; font-weight: 300; }
+    .alarm-item .controls { display: flex; align-items: center; gap: 14px; }
+    .toggle { width: 44px; height: 24px; background: #333; border-radius: 12px; position: relative; cursor: pointer; transition: background 0.2s; }
+    .toggle.on { background: #e94560; }
+    .toggle::after { content: ""; position: absolute; width: 18px; height: 18px; background: #fff; border-radius: 50%; top: 3px; left: 3px; transition: transform 0.2s; }
+    .toggle.on::after { transform: translateX(20px); }
+    .delete-btn { background: none; border: none; color: #555; font-size: 1.2rem; padding: 0; cursor: pointer; line-height: 1; }
+    .delete-btn:hover { color: #e94560; opacity: 1; }
+    #ringing-overlay { display: none; position: fixed; inset: 0; background: rgba(233,69,96,0.15); backdrop-filter: blur(4px); flex-direction: column; align-items: center; justify-content: center; gap: 20px; z-index: 10; }
+    #ringing-overlay.show { display: flex; }
+    #ringing-overlay .bell { font-size: 5rem; animation: ring 0.5s infinite alternate; }
+    #ringing-overlay .ring-time { font-size: 3rem; font-weight: 200; }
+    #ringing-overlay button { font-size: 1rem; padding: 14px 40px; }
+    @keyframes ring { from { transform: rotate(-10deg); } to { transform: rotate(10deg); } }
+  </style>
+</head>
+<body>
+  <h1>Alarm</h1>
+  <div id="clock">00:00:00</div>
+  <div class="set-alarm">
+    <input type="time" id="time-input">
+    <button onclick="addAlarm()">追加</button>
+  </div>
+  <div id="alarm-list"></div>
+  <div id="ringing-overlay">
+    <div class="bell">🔔</div>
+    <div class="ring-time" id="ring-time-label"></div>
+    <button onclick="stopAlarm()">止める</button>
+  </div>
+  <script>
+    let alarms = JSON.parse(localStorage.getItem("alarms") || "[]");
+    let ringing = false;
+    let audioCtx = null;
+    function renderAlarms() {
+      const list = document.getElementById("alarm-list");
+      list.innerHTML = "";
+      alarms.forEach((alarm, i) => {
+        const item = document.createElement("div");
+        item.className = "alarm-item";
+        item.innerHTML = `<span class="time">${alarm.time}</span><div class="controls"><div class="toggle ${alarm.on ? "on" : ""}" onclick="toggleAlarm(${i})"></div><button class="delete-btn" onclick="deleteAlarm(${i})">✕</button></div>`;
+        list.appendChild(item);
+      });
+      localStorage.setItem("alarms", JSON.stringify(alarms));
+    }
+    function addAlarm() {
+      const input = document.getElementById("time-input");
+      if (!input.value) return;
+      alarms.push({ time: input.value, on: true });
+      alarms.sort((a, b) => a.time.localeCompare(b.time));
+      renderAlarms();
+    }
+    function toggleAlarm(i) { alarms[i].on = !alarms[i].on; renderAlarms(); }
+    function deleteAlarm(i) { alarms.splice(i, 1); renderAlarms(); }
+    function startBeep() {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      function beep() {
+        if (!ringing) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.4);
+        osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + 0.4);
+        setTimeout(beep, 600);
+      }
+      beep();
+    }
+    function stopAlarm() {
+      ringing = false;
+      if (audioCtx) { audioCtx.close(); audioCtx = null; }
+      document.getElementById("ringing-overlay").classList.remove("show");
+    }
+    function tick() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      const ss = String(now.getSeconds()).padStart(2, "0");
+      document.getElementById("clock").textContent = `${hh}:${mm}:${ss}`;
+      if (!ringing && ss === "00") {
+        const current = `${hh}:${mm}`;
+        alarms.forEach(alarm => {
+          if (alarm.on && alarm.time === current) {
+            ringing = true;
+            document.getElementById("ring-time-label").textContent = alarm.time;
+            document.getElementById("ringing-overlay").classList.add("show");
+            startBeep();
+          }
+        });
+      }
+    }
+    renderAlarms(); setInterval(tick, 1000); tick();
+  </script>
+</body>
+</html>
